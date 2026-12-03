@@ -1,6 +1,8 @@
 # Restling development context
 ## Objective and status
 
+- CsvHelper 34.1.0 migration: the optional CSV codec and its existing round-trip test have been updated. See [CsvHelper 34 migration](csvhelper-34.md) for the API decisions, affected files and static checks. Restore, build and tests were deferred at the user's request.
+
 - Objective: add extensible codecs, explicit resource ownership, complete MIME multipart support, centralized HTTP execution, pluggable cookie persistence, and status-based complex response data mapping.
 - Status: Status-based response data mapping is implemented, documented, and verified with 18 targeted and 202 relevant regression cases passing. The full solution builds with 0 warnings/errors. The SQLite provider suite passes 6/6 after correcting pooled test-helper connections.
 

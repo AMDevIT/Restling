@@ -56,22 +56,35 @@ namespace AMDevIT.Restling.Tests
             this.AssertRoundTrip(new XmlContentCodec(), model, "application/xml", context);
         }
 
-        /// <summary>Verifies optional CSV list serialization and deserialization.</summary>
+        /// <summary>Verifies CSV round trips across collection shapes and CSV configurations.</summary>
         [TestMethod]
-        public void CsvRoundTripsLists()
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task CsvRoundTripsCollections(bool hasHeader)
         {
-            List<CodecTestModel> models = [new CodecTestModel { Id = 7, Name = "Restling" }];
+            IEnumerable<CodecTestModel> models = new List<CodecTestModel> { new() { Id = 7, Name = "Rest;ling" } };
             ContentCodecContext context = new();
-            CsvContentCodec codec = new();
+            CsvContentCodec codec = new(new CsvContentCodecOptions
+            {
+                HasHeaderRecord = hasHeader,
+                ConfigureReader = options => options with { Separator = ';' },
+                ConfigureWriter = options => options with { Separator = ';', NewLine = "\n" }
+            });
             MediaTypeHeaderValue mediaType = new("text/csv");
-            HttpContent encoded = codec.Serialize(models, mediaType, context);
-            byte[] bytes = encoded.ReadAsByteArrayAsync().GetAwaiter().GetResult();
-            List<CodecTestModel>? decoded = codec.Deserialize<List<CodecTestModel>>(bytes, mediaType, context);
+            using HttpContent encoded = codec.Serialize(models, mediaType, context);
+            byte[] bytes = await encoded.ReadAsByteArrayAsync();
+            CodecTestModel[]? array = codec.Deserialize<CodecTestModel[]>(bytes, mediaType, context);
+            IReadOnlyList<CodecTestModel>? list = codec.Deserialize<IReadOnlyList<CodecTestModel>>(bytes, mediaType, context);
 
-            Assert.IsNotNull(decoded);
-            Assert.AreEqual(1, decoded.Count);
-            Assert.AreEqual(7, decoded[0].Id);
-            Assert.AreEqual("Restling", decoded[0].Name);
+            Assert.AreEqual(hasHeader ? "Id;Name\n7;\"Rest;ling\"\n" : "7;\"Rest;ling\"\n", Encoding.UTF8.GetString(bytes));
+            Assert.IsNotNull(array);
+            Assert.HasCount(1, array);
+            Assert.AreEqual(7, array[0].Id);
+            Assert.AreEqual("Rest;ling", array[0].Name);
+            Assert.IsNotNull(list);
+            Assert.HasCount(1, list);
+            Assert.AreEqual(7, list[0].Id);
+            Assert.AreEqual("Rest;ling", list[0].Name);
         }
 
         /// <summary>Verifies RFC 9457 member validation and extensions.</summary>

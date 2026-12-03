@@ -1,9 +1,10 @@
 using AMDevIT.Restling.Core.Codecs;
 using CsvHelper;
-using CsvHelper.Configuration;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Http.Headers;
+using System.Reflection;
 
 namespace AMDevIT.Restling.Csv
 {
@@ -12,13 +13,17 @@ namespace AMDevIT.Restling.Csv
     {
         #region Fields
 
+        private static readonly ConcurrentDictionary<Type, Func<CsvReader, bool, object>> readers = new();
+        private static readonly ConcurrentDictionary<Type, Action<CsvWriter, IEnumerable>> writers = new();
         private readonly CsvContentCodecOptions options;
         private readonly CultureInfo culture;
+        private readonly char separator;
 
         #endregion
 
         #region Properties
 
+        /// <inheritdoc />
         public bool IsBinary => false;
 
         #endregion
@@ -30,8 +35,11 @@ namespace AMDevIT.Restling.Csv
         {
             this.options = options ?? new CsvContentCodecOptions();
             ArgumentNullException.ThrowIfNull(this.options.Culture);
-            ArgumentException.ThrowIfNullOrEmpty(this.options.Delimiter);
+            if (this.options.Delimiter is not { Length: 1 } || !char.IsAscii(this.options.Delimiter[0]))
+                throw new ArgumentException("The CSV delimiter must be a single ASCII character.", nameof(options));
+
             this.culture = CultureInfo.ReadOnly((CultureInfo)this.options.Culture.Clone());
+            this.separator = this.options.Delimiter[0];
         }
 
         #endregion
@@ -52,22 +60,21 @@ namespace AMDevIT.Restling.Csv
         {
             Type targetType = typeof(T);
             Type recordType = GetRecordType(targetType);
-            IList records = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(recordType))!;
             string text = context.DecodeText(content, contentType).TrimStart('\uFEFF');
-            using StringReader input = new(text);
-            using CsvReader reader = new(input, this.CreateConfiguration());
-            this.options.ConfigureContext?.Invoke(reader.Context);
-
-            foreach (object record in reader.GetRecords(recordType))
-                records.Add(record);
-
-            if (targetType.IsArray)
+            CsvReaderOptions readerOptions = new()
             {
-                Array array = Array.CreateInstance(recordType, records.Count);
-                records.CopyTo(array, 0);
-                return (T)(object)array;
-            }
-            return (T)(object)records;
+                Separator = this.separator,
+                HasHeader = this.options.HasHeaderRecord,
+                FormatProvider = this.culture,
+                IncludeValuesInExceptions = false,
+                MalformedData = CsvMalformedDataHandling.Throw,
+                MissingField = CsvMissingFieldHandling.Throw
+            };
+
+            using CsvReader reader = CsvReader.FromText(text, this.options.ConfigureReader?.Invoke(readerOptions) ?? readerOptions);
+            Func<CsvReader, bool, object> read = readers.GetOrAdd(recordType, static type =>
+                CreateRecordDelegate<Func<CsvReader, bool, object>>(nameof(ReadRecords), type));
+            return (T)read(reader, targetType.IsArray);
         }
 
         /// <inheritdoc />
@@ -76,26 +83,69 @@ namespace AMDevIT.Restling.Csv
             if (value is not IEnumerable records || value is string || value is byte[])
                 throw new ArgumentException("CSV serialization requires a collection of records.", nameof(value));
 
-            using StringWriter output = new(this.culture);
-            using (CsvWriter writer = new(output, this.CreateConfiguration()))
+            CsvWriterOptions writerOptions = new()
             {
-                this.options.ConfigureContext?.Invoke(writer.Context);
-                writer.WriteRecords(records);
-            }
+                Separator = this.separator,
+                HasHeader = this.options.HasHeaderRecord,
+                FormatProvider = this.culture
+            };
+            using StringWriter output = new(this.culture);
+            using (CsvWriter writer = CsvWriter.Create(output, this.options.ConfigureWriter?.Invoke(writerOptions) ?? writerOptions, leaveOpen: true))
+                WriteRecords(writer, records);
+
             return context.CreateTextContent(output.ToString(), contentType);
         }
 
-        /// <summary>Creates independent settings for each operation.</summary>
-        private CsvConfiguration CreateConfiguration()
+        /// <summary>Binds the CsvHelper operation for the collection's record type.</summary>
+        private static TDelegate CreateRecordDelegate<TDelegate>(string methodName, Type recordType) where TDelegate : Delegate
         {
-            CsvConfiguration configuration = new(this.culture)
+            MethodInfo method = typeof(CsvContentCodec).GetMethod(methodName, BindingFlags.NonPublic | BindingFlags.Static)!;
+            return method.MakeGenericMethod(recordType).CreateDelegate<TDelegate>();
+        }
+
+        /// <summary>Materializes the records in the collection shape requested by the caller.</summary>
+        private static object ReadRecords<TRecord>(CsvReader reader, bool asArray)
+        {
+            IEnumerable<TRecord> records = reader.GetRecords<TRecord>();
+            return asArray ? records.ToArray() : records.ToList();
+        }
+
+        /// <summary>Writes a typed sequence, or resolves record types individually for untyped sequences.</summary>
+        private static void WriteRecords(CsvWriter writer, IEnumerable records)
+        {
+            Type[] recordTypes = records.GetType().GetInterfaces()
+                .Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IEnumerable<>))
+                .Select(type => type.GetGenericArguments()[0])
+                .ToArray();
+
+            if (recordTypes is [Type recordType] && recordType != typeof(object) && !recordType.IsAbstract)
             {
-                Delimiter = this.options.Delimiter,
-                HasHeaderRecord = this.options.HasHeaderRecord,
-                ExceptionMessagesContainRawData = false
-            };
-            this.options.Configure?.Invoke(configuration);
-            return configuration;
+                GetRecordWriter(recordType)(writer, records);
+                return;
+            }
+
+            object[] row = new object[1];
+            foreach (object? record in records)
+            {
+                if (record is null)
+                    continue;
+
+                row[0] = record;
+                GetRecordWriter(record.GetType())(writer, row);
+            }
+        }
+
+        /// <summary>Retrieves the writer for the given record type.</summary>
+        private static Action<CsvWriter, IEnumerable> GetRecordWriter(Type recordType)
+        {
+            return writers.GetOrAdd(recordType, static type =>
+                CreateRecordDelegate<Action<CsvWriter, IEnumerable>>(nameof(WriteTypedRecords), type));
+        }
+
+        /// <summary>Writes records using the CsvHelper mapping for their element type.</summary>
+        private static void WriteTypedRecords<TRecord>(CsvWriter writer, IEnumerable records)
+        {
+            writer.WriteRecords(records.Cast<TRecord>());
         }
 
         /// <summary>Resolves supported collection targets, rejecting ambiguous single-record models.</summary>

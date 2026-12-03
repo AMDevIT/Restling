@@ -350,7 +350,7 @@ RestRequest<ImportModel> request = new("https://api.example.com/import",
 };
 ```
 
-CSV is supplied by the optional `Restling.Csv` project and is registered with `builder.AddCodec(new CsvContentCodec())`. RFC 9457 Problem Details is enabled with `builder.AddCodec(new ProblemDetailsJsonCodec())`; structured errors appear in `RestRequestResult.Problem`, while malformed problem documents appear in `ProblemException` without losing the HTTP response.
+CSV is supplied by the optional `Restling.Csv` project and is registered with `builder.AddCodec(new CsvContentCodec())`. See the [Restling.Csv guide](Sources/AMDevIT.Restling/AMDevIT.Restling.Csv/README.md) for CsvHelper 34 models and configuration. RFC 9457 Problem Details is enabled with `builder.AddCodec(new ProblemDetailsJsonCodec())`; structured errors appear in `RestRequestResult.Problem`, while malformed problem documents appear in `ProblemException` without losing the HTTP response.
 
 ## Status-based response data
 
