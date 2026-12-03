@@ -1,12 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<PropertyGroup>
+		<TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+	</PropertyGroup>
+	<PropertyGroup>
 		<PackageId>Restling.Storage.Json</PackageId>
 		<Description>Versioned plain and encrypted JSON cookie persistence for Restling.</Description>
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<Title>Restling JSON Cookie Storage</Title>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-		<PackageReleaseNotes>First implementation of the JSON provider for Restling cookie persistance.</PackageReleaseNotes>
+		<PackageReleaseNotes>Removed support for dotnet 8 and dotnet 9. Added support for dotnet 11.</PackageReleaseNotes>
 	</PropertyGroup>
 	<ItemGroup>
 		<ProjectReference Include="..\AMDevIT.Restling.Core\AMDevIT.Restling.Core.csproj" />
